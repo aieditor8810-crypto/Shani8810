@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useMutation } from "@tanstack/react-query";
 import { Header } from "@/components/header";
 import { GameCard } from "@/components/game-card";
 import { DepositModal } from "@/components/deposit-modal";
@@ -9,9 +9,13 @@ import { RouletteGame } from "@/components/roulette-game";
 import { Dices, Target, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useLocation } from "wouter";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import { useToast } from "@/hooks/use-toast";
+import type { InsertTransaction } from "@shared/schema";
 
 export default function Home() {
   const [, setLocation] = useLocation();
+  const { toast } = useToast();
   const [depositOpen, setDepositOpen] = useState(false);
   const [slotOpen, setSlotOpen] = useState(false);
   const [diceOpen, setDiceOpen] = useState(false);
@@ -26,14 +30,35 @@ export default function Home() {
     enabled: !!user,
   });
 
+  const depositMutation = useMutation({
+    mutationFn: async (data: Omit<InsertTransaction, "userId">) => {
+      return await apiRequest("POST", "/api/transactions", data);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/transactions"] });
+      toast({
+        title: "Deposit Request Submitted",
+        description: "Your deposit request has been submitted for admin approval.",
+      });
+      setDepositOpen(false);
+    },
+    onError: (error: any) => {
+      toast({
+        title: "Error",
+        description: error.message || "Failed to submit deposit request",
+        variant: "destructive",
+      });
+    },
+  });
+
   const handleLogout = async () => {
-    await fetch("/api/logout", { method: "POST" });
+    await apiRequest("POST", "/api/logout", {});
+    queryClient.clear();
     window.location.reload();
   };
 
-  const handleDeposit = async (data: any) => {
-    // This will be connected in Task 3
-    console.log("Deposit:", data);
+  const handleDeposit = async (data: Omit<InsertTransaction, "userId">) => {
+    await depositMutation.mutateAsync(data);
   };
 
   const games = [
@@ -137,7 +162,7 @@ export default function Home() {
             open={depositOpen}
             onOpenChange={setDepositOpen}
             onSubmit={handleDeposit}
-            isPending={false}
+            isPending={depositMutation.isPending}
           />
           <SlotMachine
             open={slotOpen}

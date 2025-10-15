@@ -13,9 +13,13 @@ import {
   FormMessage,
 } from "@/components/ui/form";
 import { insertUserSchema, type InsertUser } from "@shared/schema";
+import { useMutation } from "@tanstack/react-query";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import { useToast } from "@/hooks/use-toast";
 
 export default function Register() {
   const [, setLocation] = useLocation();
+  const { toast } = useToast();
   
   const form = useForm<InsertUser>({
     resolver: zodResolver(insertUserSchema),
@@ -26,9 +30,29 @@ export default function Register() {
     },
   });
 
+  const registerMutation = useMutation({
+    mutationFn: async (data: InsertUser) => {
+      return await apiRequest("POST", "/api/register", data);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/user"] });
+      toast({
+        title: "Account Created",
+        description: "Welcome to the casino! Start playing now.",
+      });
+      setLocation("/");
+    },
+    onError: (error: any) => {
+      toast({
+        title: "Registration Failed",
+        description: error.message || "Failed to create account",
+        variant: "destructive",
+      });
+    },
+  });
+
   const onSubmit = async (data: InsertUser) => {
-    // This will be connected in Task 3
-    console.log("Register:", data);
+    await registerMutation.mutateAsync(data);
   };
 
   return (
@@ -102,10 +126,10 @@ export default function Register() {
               <Button
                 type="submit"
                 className="w-full gradient-primary-gold text-white font-display font-bold"
-                disabled={form.formState.isSubmitting}
+                disabled={registerMutation.isPending}
                 data-testid="button-register-submit"
               >
-                {form.formState.isSubmitting ? "Creating account..." : "Register"}
+                {registerMutation.isPending ? "Creating account..." : "Register"}
               </Button>
             </form>
           </Form>

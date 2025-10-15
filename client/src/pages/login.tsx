@@ -13,9 +13,13 @@ import {
   FormMessage,
 } from "@/components/ui/form";
 import { loginSchema, type LoginCredentials } from "@shared/schema";
+import { useMutation } from "@tanstack/react-query";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import { useToast } from "@/hooks/use-toast";
 
 export default function Login() {
   const [, setLocation] = useLocation();
+  const { toast } = useToast();
   
   const form = useForm<LoginCredentials>({
     resolver: zodResolver(loginSchema),
@@ -25,9 +29,29 @@ export default function Login() {
     },
   });
 
+  const loginMutation = useMutation({
+    mutationFn: async (data: LoginCredentials) => {
+      return await apiRequest("POST", "/api/login", data);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/user"] });
+      toast({
+        title: "Login Successful",
+        description: "Welcome back to the casino!",
+      });
+      setLocation("/");
+    },
+    onError: (error: any) => {
+      toast({
+        title: "Login Failed",
+        description: error.message || "Invalid username or password",
+        variant: "destructive",
+      });
+    },
+  });
+
   const onSubmit = async (data: LoginCredentials) => {
-    // This will be connected in Task 3
-    console.log("Login:", data);
+    await loginMutation.mutateAsync(data);
   };
 
   return (
@@ -87,10 +111,10 @@ export default function Login() {
               <Button
                 type="submit"
                 className="w-full gradient-primary-gold text-white font-display font-bold"
-                disabled={form.formState.isSubmitting}
+                disabled={loginMutation.isPending}
                 data-testid="button-login-submit"
               >
-                {form.formState.isSubmitting ? "Logging in..." : "Login"}
+                {loginMutation.isPending ? "Logging in..." : "Login"}
               </Button>
             </form>
           </Form>

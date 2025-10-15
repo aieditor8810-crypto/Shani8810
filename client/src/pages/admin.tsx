@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useMutation } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Card } from "@/components/ui/card";
@@ -26,9 +26,13 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { loginSchema, type LoginCredentials } from "@shared/schema";
 import { Clock, CheckCircle2, XCircle, LogOut } from "lucide-react";
 import { format } from "date-fns";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import { useToast } from "@/hooks/use-toast";
+import { Skeleton } from "@/components/ui/skeleton";
 
 export default function Admin() {
   const [isLoggedIn, setIsLoggedIn] = useState(false);
+  const { toast } = useToast();
 
   const form = useForm<LoginCredentials>({
     resolver: zodResolver(loginSchema),
@@ -38,29 +42,88 @@ export default function Admin() {
     },
   });
 
-  const { data: transactions, refetch } = useQuery<any[]>({
+  const { data: transactions, isLoading, refetch } = useQuery<any[]>({
     queryKey: ["/api/admin/transactions"],
     enabled: isLoggedIn,
   });
 
+  const loginMutation = useMutation({
+    mutationFn: async (data: LoginCredentials) => {
+      return await apiRequest("POST", "/api/admin/login", data);
+    },
+    onSuccess: () => {
+      setIsLoggedIn(true);
+      toast({
+        title: "Admin Login Successful",
+        description: "Welcome to the admin panel",
+      });
+      refetch();
+    },
+    onError: (error: any) => {
+      toast({
+        title: "Login Failed",
+        description: error.message || "Invalid admin credentials",
+        variant: "destructive",
+      });
+    },
+  });
+
+  const approveMutation = useMutation({
+    mutationFn: async (id: string) => {
+      return await apiRequest("POST", `/api/admin/transactions/${id}/approve`, {});
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/transactions"] });
+      toast({
+        title: "Transaction Approved",
+        description: "Funds have been credited to user's wallet",
+      });
+    },
+    onError: (error: any) => {
+      toast({
+        title: "Error",
+        description: error.message || "Failed to approve transaction",
+        variant: "destructive",
+      });
+    },
+  });
+
+  const rejectMutation = useMutation({
+    mutationFn: async (id: string) => {
+      return await apiRequest("POST", `/api/admin/transactions/${id}/reject`, {});
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/transactions"] });
+      toast({
+        title: "Transaction Rejected",
+        description: "Transaction has been marked as rejected",
+      });
+    },
+    onError: (error: any) => {
+      toast({
+        title: "Error",
+        description: error.message || "Failed to reject transaction",
+        variant: "destructive",
+      });
+    },
+  });
+
   const onLogin = async (data: LoginCredentials) => {
-    // This will be connected in Task 3
-    console.log("Admin login:", data);
-    setIsLoggedIn(true);
+    await loginMutation.mutateAsync(data);
   };
 
   const handleApprove = async (id: string) => {
-    // This will be connected in Task 3
-    console.log("Approve:", id);
+    await approveMutation.mutateAsync(id);
   };
 
   const handleReject = async (id: string) => {
-    // This will be connected in Task 3
-    console.log("Reject:", id);
+    await rejectMutation.mutateAsync(id);
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    await apiRequest("POST", "/api/admin/logout", {});
     setIsLoggedIn(false);
+    queryClient.clear();
   };
 
   if (!isLoggedIn) {
@@ -114,10 +177,10 @@ export default function Admin() {
                 <Button
                   type="submit"
                   className="w-full gradient-primary-gold text-white font-display font-bold"
-                  disabled={form.formState.isSubmitting}
+                  disabled={loginMutation.isPending}
                   data-testid="button-admin-login"
                 >
-                  {form.formState.isSubmitting ? "Logging in..." : "Admin Login"}
+                  {loginMutation.isPending ? "Logging in..." : "Admin Login"}
                 </Button>
               </form>
             </Form>
@@ -130,12 +193,6 @@ export default function Admin() {
   const pending = transactions?.filter(tx => tx.status === "pending") || [];
   const approved = transactions?.filter(tx => tx.status === "approved") || [];
   const rejected = transactions?.filter(tx => tx.status === "rejected") || [];
-
-  const statusConfig = {
-    pending: { icon: Clock, color: "bg-yellow-500/10 text-yellow-500 border-yellow-500/20" },
-    approved: { icon: CheckCircle2, color: "bg-green-500/10 text-green-500 border-green-500/20" },
-    rejected: { icon: XCircle, color: "bg-red-500/10 text-red-500 border-red-500/20" },
-  };
 
   const TransactionTable = ({ data, showActions = false }: { data: any[], showActions?: boolean }) => (
     <Table>
@@ -151,7 +208,19 @@ export default function Admin() {
         </TableRow>
       </TableHeader>
       <TableBody>
-        {data.length > 0 ? (
+        {isLoading ? (
+          Array.from({ length: 3 }).map((_, i) => (
+            <TableRow key={i}>
+              <TableCell><Skeleton className="h-4 w-24" /></TableCell>
+              <TableCell><Skeleton className="h-4 w-20" /></TableCell>
+              <TableCell><Skeleton className="h-4 w-20" /></TableCell>
+              <TableCell><Skeleton className="h-4 w-32" /></TableCell>
+              <TableCell><Skeleton className="h-4 w-28" /></TableCell>
+              <TableCell><Skeleton className="h-4 w-24" /></TableCell>
+              {showActions && <TableCell><Skeleton className="h-8 w-40" /></TableCell>}
+            </TableRow>
+          ))
+        ) : data.length > 0 ? (
           data.map((tx) => (
             <TableRow key={tx.id} data-testid={`row-transaction-${tx.id}`}>
               <TableCell className="font-semibold">{tx.senderUsername}</TableCell>
@@ -170,6 +239,7 @@ export default function Admin() {
                     <Button
                       size="sm"
                       onClick={() => handleApprove(tx.id)}
+                      disabled={approveMutation.isPending}
                       className="bg-green-600 hover:bg-green-700"
                       data-testid={`button-approve-${tx.id}`}
                     >
@@ -180,6 +250,7 @@ export default function Admin() {
                       size="sm"
                       variant="destructive"
                       onClick={() => handleReject(tx.id)}
+                      disabled={rejectMutation.isPending}
                       data-testid={`button-reject-${tx.id}`}
                     >
                       <XCircle className="w-4 h-4 mr-1" />
